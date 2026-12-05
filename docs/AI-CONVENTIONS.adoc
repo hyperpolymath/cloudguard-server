@@ -71,7 +71,7 @@ SOFTWARE-DEVELOPMENT-APPROACH.a2ml in the repository root.
 JavaScript runs on Bun first, then Deno, pnpm and npm (last resort), from one
 `+package.json+` that carries every runtime's lock, all written by `+js-runtimes regen+`
 (`+standards/3-practice/LANGUAGE-POLICY.adoc+` §1.3–§1.4). Bun and Deno are not
-banned; `+package-lock.json+` stays refused.
+banned; `+package-lock.json+` stays refused. A zero-dependency package carries no lock at all (§1.4).
 
 === Container Standard
 

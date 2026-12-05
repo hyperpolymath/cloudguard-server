@@ -50,7 +50,7 @@ that can do the job:
 `bun.lock`, `deno.lock` and `pnpm-lock.yaml`. `js-runtimes regen` is the only
 writer; run it after every change to `package.json`,
 including `npm install`. Governance checks each runtime against its
-lock. The ruling supersedes the 2026-08-26 one that removed Deno.
+lock. A zero-dependency package (no dependencies, no workspace) carries no lock at all (§1.4). The ruling supersedes the 2026-08-26 one that removed Deno.
 
 **TypeScript is not the language for new application code — AffineScript is.**
 `LANGUAGE-POLICY.adoc` §1.2, ruled 2026-08-25, separates two questions the older
