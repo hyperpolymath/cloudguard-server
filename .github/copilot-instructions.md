@@ -33,7 +33,7 @@
 
 ## JavaScript / TypeScript runtimes
 
-Ordered preference (`standards/3-practice/LANGUAGE-POLICY.adoc` §1) — reach for the first
+Ordered preference (`metadatastician/standards` `3-practice/LANGUAGE-POLICY.adoc` §1) — reach for the first
 that can do the job:
 
 1. **Bun** — default for all new work. Runs compiled ESM/JS directly, no bundler
@@ -42,13 +42,14 @@ that can do the job:
 2. **Deno** — permitted (tier 2). Deno 2 reads the same `package.json` and runs
    its scripts with `deno task`.
 3. **pnpm** — tier 3.
-4. **npm** — last resort. Permitted, never preferred; it keeps no lock
-   (`package-lock.json` stays refused).
+4. **npm** — last resort. Permitted, never preferred. npm writes `package-lock.json` by default, but that
+   file stays refused: `js-runtimes regen` writes the locks, not npm.
 
 **One manifest, every runtime** (owner ruling 2026-10-14, `LANGUAGE-POLICY.adoc`
 §1.3–§1.4). `package.json` is the only manifest and carries every runtime's lock:
 `bun.lock`, `deno.lock` and `pnpm-lock.yaml`. `js-runtimes regen` is the only
-writer; run it after every `bun add`. Governance checks each runtime against its
+writer; run it after every change to `package.json`,
+including `npm install`. Governance checks each runtime against its
 lock. The ruling supersedes the 2026-08-26 one that removed Deno.
 
 **TypeScript is not the language for new application code — AffineScript is.**
