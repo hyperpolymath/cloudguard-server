@@ -61,11 +61,17 @@ SOFTWARE-DEVELOPMENT-APPROACH.a2ml in the repository root.
 [cols=",",options="header",]
 |===
 |Banned |Use Instead
-|TypeScript |AffineScript
-|Node.js / npm / bun |Deno
+|TypeScript |AffineScript (new application code; permitted only where AffineScript cannot reach)
+|ReScript |AffineScript
 |Go |Rust
 |Python |Julia / Rust
+|Nix |Guix
 |===
+
+JavaScript runs on Bun first, then Deno, pnpm and npm (last resort), from one
+`+package.json+` that carries every runtime's lock, all written by `+js-runtimes regen+`
+(`+standards/3-practice/LANGUAGE-POLICY.adoc+` §1.3–§1.4). Bun and Deno are not
+banned; `+package-lock.json+` stays refused.
 
 === Container Standard
 

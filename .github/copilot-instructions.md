@@ -31,12 +31,40 @@
 - Lean: no `sorry`
 - Rust: no `transmute` unless FFI with `// SAFETY:` comment
 
+## JavaScript / TypeScript runtimes
+
+Ordered preference (`standards/3-practice/LANGUAGE-POLICY.adoc` §1) — reach for the first
+that can do the job:
+
+1. **Bun** — default for all new work. Runs compiled ESM/JS directly, no bundler
+   step. Uses an npm-compatible `package.json` plus `bun.lock`; both are
+   expected, not anti-patterns.
+2. **Deno** — permitted (tier 2). Deno 2 reads the same `package.json` and runs
+   its scripts with `deno task`.
+3. **pnpm** — tier 3.
+4. **npm** — last resort. Permitted, never preferred; it keeps no lock
+   (`package-lock.json` stays refused).
+
+**One manifest, every runtime** (owner ruling 2026-10-14, `LANGUAGE-POLICY.adoc`
+§1.3–§1.4). `package.json` is the only manifest and carries every runtime's lock:
+`bun.lock`, `deno.lock` and `pnpm-lock.yaml`. `js-runtimes regen` is the only
+writer; run it after every `bun add`. Governance checks each runtime against its
+lock. The ruling supersedes the 2026-08-26 one that removed Deno.
+
+**TypeScript is not the language for new application code — AffineScript is.**
+`LANGUAGE-POLICY.adoc` §1.2, ruled 2026-08-25, separates two questions the older
+text ran together: *runtime* is Bun (where `.ts` runs at all, Bun runs it), while
+the *language* target is AffineScript. TypeScript is permitted only where
+AffineScript cannot reach — the same narrow, transitional carve-out JavaScript
+holds for MCP protocol glue and runtime APIs. ReScript remains banned; its
+migration destination is AffineScript.
+
 ## Banned Languages
 
-- No TypeScript (use AffineScript)
-- No Node.js / npm / bun (use Deno)
 - No Go (use Rust)
 - No Python (use Julia or Rust)
+- No Nix (use Guix)
+- No ReScript (`LANGUAGE-POLICY.adoc` §3) — migrate to AffineScript
 
 ## Containers
 
