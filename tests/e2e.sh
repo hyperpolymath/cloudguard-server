@@ -182,9 +182,9 @@ echo ""
 bold "Section 4: ABI/FFI definitions (Idris2 + Zig)"
 
 check_exists "src/abi directory exists"           "$PROJECT_DIR/src/abi"
-check_exists "src/abi/Types.idr exists"           "$PROJECT_DIR/src/abi/Types.idr"
-check_exists "src/abi/Layout.idr exists"          "$PROJECT_DIR/src/abi/Layout.idr"
-check_exists "src/abi/Foreign.idr exists"         "$PROJECT_DIR/src/abi/Foreign.idr"
+check_exists "src/abi/Abi/Types.idr exists"       "$PROJECT_DIR/src/abi/Abi/Types.idr"
+check_exists "src/abi/Abi/Layout.idr exists"      "$PROJECT_DIR/src/abi/Abi/Layout.idr"
+check_exists "src/abi/Abi/Foreign.idr exists"     "$PROJECT_DIR/src/abi/Abi/Foreign.idr"
 check_exists "ffi directory exists"               "$PROJECT_DIR/ffi"
 
 echo ""
