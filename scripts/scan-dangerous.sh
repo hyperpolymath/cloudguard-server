@@ -4,7 +4,7 @@
 #
 # scan-dangerous.sh — flag dangerous/unsafe constructs USED in proof code.
 #
-# Dangerous constructs (believe_me, assert_total, postulate, sorry, Admitted,
+# Dangerous constructs (believe_me, assert_total, assert_smaller, postulate, sorry, Admitted,
 # unsafeCoerce, Obj.magic) escape the proof obligation and must not appear in
 # real proofs.  BUT the previous `proof-scan-dangerous` recipe grepped raw
 # lines, so a comment that merely NAMED a banned construct —
@@ -12,7 +12,7 @@
 # — tripped the gate.  A check that fires on its own documentation is a
 # false-positive gate: it cries wolf, trains people to override it (violating
 # "squabble, don't bypass"), and wired into CI it turns the tree red for
-# nothing.  This version strips comments first, so only real usage is flagged.
+# nothing.  This version blanks comments and strings first, so only real usage is flagged.
 #
 # Some constructs are dangerous in one language only, and are matched as whole
 # words there: `partial`/`covering` (Idris2), `axiom`/`admit`/`native_decide`
@@ -42,7 +42,7 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-PATTERNS='believe_me|assert_total|postulate|sorry|Admitted|unsafeCoerce|Obj[.]magic'
+PATTERNS='believe_me|assert_total|assert_smaller|postulate|sorry|Admitted|unsafeCoerce|Obj[.]magic'
 ALLOWED=verification/proofs/ALLOWED-AXIOMS
 dangerous=0
 
@@ -95,7 +95,11 @@ allowed_axioms() {
   fi
 }
 
-# Blank comment content while preserving line count (so grep -n stays accurate).
+# Blank comment and string content while preserving line count (so grep -n stays
+# accurate). This is a small lexer, not a parser: it has to know where a string
+# ends, or `"{-"` opens a comment that hides the rest of the file. Code inside a
+# string interpolation (`"\{...}"`) is code, and stays visible. Where a token is
+# ambiguous it is left visible, so a doubt fails the gate and never passes it.
 strip_comments() {
   local ext="${1##*.}" lc bo bc
   case "$ext" in
@@ -104,22 +108,63 @@ strip_comments() {
     v)             lc='';   bo='(*'; bc='*)' ;;   # Coq block comments only
     *)             lc='';   bo='';   bc=''   ;;
   esac
-  awk -v patterns="$(patterns_for "$1")" -v lc="$lc" -v bo="$bo" -v bc="$bc" '
-    BEGIN { inblk = 0 }
+  awk -v patterns="$(patterns_for "$1")" -v ext="$ext" -v lc="$lc" -v bo="$bo" -v bc="$bc" '
+    function at(s) { return s != "" && substr(line, i, length(s)) == s }
+    # in_str[d]: inside a string at interpolation depth d. hashes[d] and triple[d]
+    # describe that string. braces[d]: open braces of the code around depth d.
+    BEGIN { blk = 0; d = 0; in_str[0] = 0; braces[0] = 0; q = sprintf("%c", 39) }
     {
       line = $0; out = ""; i = 1; n = length(line)
       while (i <= n) {
-        if (inblk) {
-          if (bc != "" && substr(line,i,length(bc)) == bc) { inblk = 0; i += length(bc) }
-          else { i++ }
-        } else if (bo != "" && substr(line,i,length(bo)) == bo) {
-          inblk = 1; i += length(bo)
-        } else if (lc != "" && substr(line,i,length(lc)) == lc) {
-          break                       # rest of the line is a line-comment
-        } else {
-          out = out substr(line,i,1); i++
+        c = substr(line, i, 1)
+        if (blk) {                                  # block comments nest
+          if (at(bc))      { blk--; i += 2 }
+          else if (at(bo)) { blk++; i += 2 }
+          else i++
+          continue
         }
+        if (in_str[d]) {
+          esc = "\\" hashes[d]
+          close_q = (triple[d] ? "\"\"\"" : "\"") hashes[d]
+          if (ext == "idr" && at(esc "{")) { i += length(esc) + 1; out = out " "; d++; in_str[d] = 0; braces[d] = 0 }
+          else if (ext != "v" && at(esc))  { i += length(esc) + 1 }
+          else if (at(close_q))            { i += length(close_q); in_str[d] = 0; out = out "\"" }
+          else i++
+          continue
+        }
+        prev = i > 1 ? substr(line, i - 1, 1) : ""
+        if (at(bo)) { blk = 1; i += 2; out = out " "; continue }
+        # An Idris2 documentation comment, only where a line starts with it.
+        if (ext == "idr" && at("|||") && substr(line, 1, i - 1) ~ /^[ \t]*$/) break
+        # A line comment, unless `--` ends an operator (Idris2, Lean4) or a name (Agda).
+        if (at(lc) && !(ext == "idr" && prev ~ /[!#$%&*+.\/<=>?@^|~:\\]/) && !(ext == "agda" && prev !~ /^[ \t(){};.]?$/)) break
+        # A character literal, so that a quoted quote opens no string. A prime
+        # after a name character is part of the name.
+        if (c == q && prev !~ /[A-Za-z0-9_\047]/) {
+          if (substr(line, i + 1, 1) != "\\" && substr(line, i + 2, 1) == q) { i += 3; out = out " "; continue }
+          if (substr(line, i + 1, 1) == "\\") {
+            j = index(substr(line, i + 3), q)
+            if (j > 0) { i += j + 3; out = out " "; continue }
+          }
+        }
+        # A string, with the leading # marks of a raw one (Idris2, Lean4).
+        h = ""; k = i
+        if (ext == "idr" || (ext == "lean" && prev == "r")) while (substr(line, k, 1) == "#") { h = h "#"; k++ }
+        if (substr(line, k, 1) == "\"") {
+          triple[d] = (ext == "idr" && substr(line, k, 3) == "\"\"\"")
+          hashes[d] = h; in_str[d] = 1; out = out "\""
+          i = k + (triple[d] ? 3 : 1)
+          continue
+        }
+        if (d > 0 && c == "{") braces[d]++
+        if (d > 0 && c == "}") {
+          if (braces[d] == 0) { d--; i++; out = out " "; continue }
+          braces[d]--
+        }
+        out = out c; i++
       }
+      # Only a triple-quoted, Lean4 or Coq string may run onto the next line.
+      if (in_str[d] && !triple[d] && (ext == "idr" || ext == "agda")) in_str[d] = 0
       if (out ~ patterns) print NR ":" out
     }' "$1"
 }

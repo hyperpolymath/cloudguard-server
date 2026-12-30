@@ -52,6 +52,7 @@ if [[ "${1:-}" == --real ]]; then
         planted 1 "bad = bad under %default partial"    Part.idr  "module Part\n%default partial\n${bad}bad = bad\n"
         planted 1 "a lemma marked partial"              Mark.idr  "module Mark\n${t}partial\n${bad}bad = bad\n"
         planted 1 "believe_me"                          Bel.idr   "module Bel\n${t}${bad}bad = believe_me ()\n"
+        planted 1 "believe_me behind a string holding {-" Str.idr   "module Str\n${t}m : String\nm = \"{-\"\n${bad}bad = believe_me ()\n"
         planted 1 "assert_total"                        Ass.idr   "module Ass\n${t}${bad}bad = assert_total bad\n"
         planted 1 "a missing import"                    Imp.idr   "module Imp\nimport No.Such\n${t}ok : 1 = 1\nok = Refl\n" ;;
     lean4)
@@ -251,6 +252,36 @@ d="$(fixture agdawarnml)"; mkdir -p "$d/verification/proofs/agda"
 printf '{-# OPTIONS\n   -W noerror #-}\nmodule A where\n' >"$d/verification/proofs/agda/A.agda"
 echo 'verification/proofs/agda|A.agda|gated|' >"$d/verification/proofs/agda/MANIFEST"
 run "agda: a warning override split across lines fails" 1 "$d" agda yes "OPTIONS pragma sets a warning flag"
+
+# Idris2 lexing: what the scanner must still see, and what it must ignore.
+# scan WANT_RC LABEL TEXT
+scan() {
+    local want="$1" label="$2" rc=0
+    d="$(fixture "scan$CHECKS")"; printf '%b' "$3" >"$d/m.idr"
+    bash "$d/scripts/scan-dangerous.sh" "$d/m.idr" >/dev/null 2>&1 || rc=$?
+    CHECKS=$((CHECKS + 1))
+    if [[ "$rc" -eq "$want" ]]; then echo "  PASS  scanner: $label"
+    else FAILED=$((FAILED + 1)); echo "  FAIL  scanner: $label (want rc=$want, got rc=$rc)"; fi
+}
+scan 1 'a string holding {- does not hide what follows' 'm = "{-"\nx = believe_me ()\n'
+scan 1 'a string holding -- does not hide the line'       'm = "--"; x = believe_me ()\n'
+scan 1 'an escaped quote does not end the string early'   'm = "a\\" {-"\nx = believe_me ()\n'
+scan 1 'a quote character literal opens no string'        "q = '\"'\nm = \"{-\"\nx = believe_me ()\n"
+scan 1 'code inside a string interpolation is scanned'    'm = "\\{believe_me x}"\n'
+scan 1 'code after a nested block comment is scanned'     '{- a {- b -} c -} x = believe_me ()\n'
+scan 1 'code after a multi-line string is scanned'        'm = """\n  {-\n  """\nx = believe_me ()\n'
+scan 1 'code after a raw string is scanned'               'm = #"a " {-"#\nx = believe_me ()\n'
+scan 1 'assert_smaller is refused'                        'f n = f (assert_smaller n n)\n'
+scan 0 'a documentation comment may name a construct'     '||| We use no believe_me here.\nx = 1\n'
+scan 0 'a nested block comment may name a construct'      '{- a {- b -} believe_me -}\nx = 1\n'
+scan 0 'a string may name a construct'                    'l = "sorry, no postulate"\n'
+
+d="$(fixture abiroot)"; mkdir -p "$d/pkg/src/abi"; echo 'module A' >"$d/pkg/src/abi/A.idr"
+run "an ABI source with no MANIFEST fails" 1 "$d" idris2 no "has no MANIFEST"
+
+d="$(fixture nonewline)"; echo 'BROKEN' >"$d/verification/proofs/coq/a.v"
+printf 'verification/proofs/coq|a.v|gated|' >"$d/verification/proofs/coq/MANIFEST"
+run "a last MANIFEST entry with no newline is still checked" 1 "$d" coq yes "fake compile failure"
 
 d="$(fixture usage)"
 run "an unknown prover is a usage error (rc 2)" 2 "$d" nonsense yes "usage:"
