@@ -53,6 +53,7 @@ if [[ "${1:-}" == --real ]]; then
         planted 1 "a lemma marked partial"              Mark.idr  "module Mark\n${t}partial\n${bad}bad = bad\n"
         planted 1 "believe_me"                          Bel.idr   "module Bel\n${t}${bad}bad = believe_me ()\n"
         planted 1 "believe_me behind a string holding {-" Str.idr   "module Str\n${t}m : String\nm = \"{-\"\n${bad}bad = believe_me ()\n"
+        planted 1 "believe_me after a comment quoting {-"  Cmt.idr   "module Cmt\n${t}{- \"{-\" -}\n${bad}bad = believe_me ()\n"
         planted 1 "assert_total"                        Ass.idr   "module Ass\n${t}${bad}bad = assert_total bad\n"
         planted 1 "a missing import"                    Imp.idr   "module Imp\nimport No.Such\n${t}ok : 1 = 1\nok = Refl\n" ;;
     lean4)
@@ -275,6 +276,31 @@ scan 1 'assert_smaller is refused'                        'f n = f (assert_small
 scan 0 'a documentation comment may name a construct'     '||| We use no believe_me here.\nx = 1\n'
 scan 0 'a nested block comment may name a construct'      '{- a {- b -} believe_me -}\nx = 1\n'
 scan 0 'a string may name a construct'                    'l = "sorry, no postulate"\n'
+
+# Each case below was checked against the real compiler: it sees the last line.
+# scanx WANT_RC EXT LABEL TEXT
+scanx() {
+    local want="$1" ext="$2" label="$3" rc=0
+    d="$(fixture "scanx$CHECKS")"; printf '%b' "$4" >"$d/m.$ext"
+    bash "$d/scripts/scan-dangerous.sh" "$d/m.$ext" >/dev/null 2>&1 || rc=$?
+    CHECKS=$((CHECKS + 1))
+    if [[ "$rc" -eq "$want" ]]; then echo "  PASS  scanner $ext: $label"
+    else FAILED=$((FAILED + 1)); echo "  FAIL  scanner $ext: $label (want rc=$want, got rc=$rc)"; fi
+}
+scanx 1 idr 'a quoted {- inside a comment does not nest'       '{- "{-" -}\nx = believe_me ()\n'
+scanx 1 idr 'a quoted -} inside a comment does not close it'   '{- "-}" {- -} -}\nx = believe_me ()\n'
+scanx 1 idr '-- inside a comment comments out its line'        '{- -- {-\n-}\nx = believe_me ()\n'
+scanx 1 idr '--} in code is not a line comment'                'f {a --} = believe_me ()\n'
+scanx 0 idr 'a construct in a string inside a comment passes'  '{- "-}" believe_me -}\nx = 1\n'
+scanx 1 v   'a quoted (* inside a comment does not nest'       '(* "(*" *)\nAxiom bad : False.\n'
+scanx 1 v   'a quoted *) inside a comment does not close it'   '(* "*)" *)\nAxiom bad : False.\n'
+scanx 1 lean 'a raw string ending in a backslash closes'       'def s : String := r"\\"\naxiom bad : False\n'
+scanx 1 lean 'interpolated code is scanned'                    'def m : String := s!"{(by native_decide : Nat)}"\n'
+scanx 1 lean 'a nested string in an interpolation hides nothing' 'def m : String := s!"{f "/-"}"\naxiom bad : False\n'
+scanx 1 lean 'a macro that interpolates keeps its text visible' 'def f := throwError "bad {sorry}"\n'
+scanx 1 lean 'a quoted name holding a quote opens no string'   'def \xc2\xab"\xc2\xbb := 1\naxiom bad : False\n'
+scanx 1 lean 'a comment does not read strings'                 '/- "-/ def x := 1\naxiom bad : False\n'
+scanx 1 agda 'a comment does not read strings'                 '{- " -}\npostulate bad : Set\n'
 
 d="$(fixture abiroot)"; mkdir -p "$d/pkg/src/abi"; echo 'module A' >"$d/pkg/src/abi/A.idr"
 run "an ABI source with no MANIFEST fails" 1 "$d" idris2 no "has no MANIFEST"

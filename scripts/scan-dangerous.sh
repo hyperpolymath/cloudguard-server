@@ -96,10 +96,16 @@ allowed_axioms() {
 }
 
 # Blank comment and string content while preserving line count (so grep -n stays
-# accurate). This is a small lexer, not a parser: it has to know where a string
-# ends, or `"{-"` opens a comment that hides the rest of the file. Code inside a
-# string interpolation (`"\{...}"`) is code, and stays visible. Where a token is
-# ambiguous it is left visible, so a doubt fails the gate and never passes it.
+# accurate). This is a small lexer, not a parser: it has to know where each
+# comment and string ends, or one of them hides the code after it. The four
+# provers differ, so each rule here follows what that compiler does:
+#   - Idris2 and Coq read string literals inside block comments; Agda and Lean4
+#     do not. Idris2 also reads character literals there, and `--` comments out
+#     the rest of its line, `-}` included.
+#   - Code inside a string interpolation is code, and stays visible.
+#   - Lean4 string text stays visible too: macros such as throwError interpolate
+#     without a marker.
+# Where a token is ambiguous it is left visible, so a doubt fails the gate.
 strip_comments() {
   local ext="${1##*.}" lc bo bc
   case "$ext" in
@@ -110,48 +116,92 @@ strip_comments() {
   esac
   awk -v patterns="$(patterns_for "$1")" -v ext="$ext" -v lc="$lc" -v bo="$bo" -v bc="$bc" '
     function at(s) { return s != "" && substr(line, i, length(s)) == s }
-    # in_str[d]: inside a string at interpolation depth d. hashes[d] and triple[d]
-    # describe that string. braces[d]: open braces of the code around depth d.
-    BEGIN { blk = 0; d = 0; in_str[0] = 0; braces[0] = 0; q = sprintf("%c", 39) }
+    # The length of the character literal starting at i, or 0.
+    function char_lit(   j) {
+      if (substr(line, i, 1) != q) return 0
+      if (substr(line, i + 1, 1) != "\\") return substr(line, i + 2, 1) == q ? 3 : 0
+      j = index(substr(line, i + 3), q)
+      return j > 0 ? j + 3 : 0
+    }
+    # blk: block comment depth. cstr: inside a string inside a comment.
+    # in_str[d]: inside a string at interpolation depth d; hashes, triple, raw and
+    # interp describe it. braces[d]: open braces of the code at depth d.
+    BEGIN { blk = 0; cstr = 0; d = 0; in_str[0] = 0; braces[0] = 0; q = sprintf("%c", 39) }
     {
       line = $0; out = ""; i = 1; n = length(line)
       while (i <= n) {
         c = substr(line, i, 1)
+        if (cstr) {
+          if (ext == "idr" && c == "\\") i += 2
+          else { if (c == "\"") cstr = 0; i++ }
+          continue
+        }
         if (blk) {                                  # block comments nest
-          if (at(bc))      { blk--; i += 2 }
-          else if (at(bo)) { blk++; i += 2 }
-          else i++
+          if (at(bc)) { blk--; i += 2; continue }
+          if (at(bo)) {
+            blk++; i += 2
+            if (ext == "idr") {                     # `{--}` closes where nested
+              while (substr(line, i, 1) == "-") i++
+              if (substr(line, i, 1) == "}") { blk--; i++ }
+            }
+            continue
+          }
+          if (ext == "v" && c == "\"") { cstr = 1; i++; continue }
+          if (ext == "idr") {
+            if (c == "\"") { cstr = 1; i++; continue }
+            len = char_lit()
+            if (len) { i += len; continue }
+            if (at("--")) {                         # dashes: close, or a line comment
+              while (substr(line, i, 1) == "-") i++
+              if (substr(line, i, 1) == "}") { blk--; i++; continue }
+              break
+            }
+          }
+          i++
           continue
         }
         if (in_str[d]) {
           esc = "\\" hashes[d]
           close_q = (triple[d] ? "\"\"\"" : "\"") hashes[d]
-          if (ext == "idr" && at(esc "{")) { i += length(esc) + 1; out = out " "; d++; in_str[d] = 0; braces[d] = 0 }
-          else if (ext != "v" && at(esc))  { i += length(esc) + 1 }
-          else if (at(close_q))            { i += length(close_q); in_str[d] = 0; out = out "\"" }
-          else i++
+          keep = (ext == "lean")
+          if (ext == "idr" && at(esc "{"))             { i += length(esc) + 1; open = 1 }
+          else if (ext == "lean" && interp[d] && c == "{") { i++; open = 1 }
+          else open = 0
+          if (open) { out = out " "; d++; in_str[d] = 0; braces[d] = 0 }
+          else if (ext != "v" && !raw[d] && at(esc))   { if (keep) out = out substr(line, i, length(esc) + 1); i += length(esc) + 1 }
+          else if (at(close_q))                        { i += length(close_q); in_str[d] = 0; out = out "\"" }
+          else { if (keep) out = out c; i++ }
           continue
         }
         prev = i > 1 ? substr(line, i - 1, 1) : ""
-        if (at(bo)) { blk = 1; i += 2; out = out " "; continue }
+        if (at(bo)) {
+          blk = 1; i += 2; out = out " "
+          if (ext == "idr") while (substr(line, i, 1) == "-") i++
+          continue
+        }
         # An Idris2 documentation comment, only where a line starts with it.
         if (ext == "idr" && at("|||") && substr(line, 1, i - 1) ~ /^[ \t]*$/) break
-        # A line comment, unless `--` ends an operator (Idris2, Lean4) or a name (Agda).
-        if (at(lc) && !(ext == "idr" && prev ~ /[!#$%&*+.\/<=>?@^|~:\\]/) && !(ext == "agda" && prev !~ /^[ \t(){};.]?$/)) break
+        # A line comment, unless `--` ends an operator (Idris2, Lean4) or a name
+        # (Agda), or is followed by `}` (Idris2).
+        if (at(lc) && !(ext == "idr" && (prev ~ /[!#$%&*+.\/<=>?@^|~:\\]/ || substr(line, i) ~ /^--+[}]/)) && !(ext == "agda" && prev !~ /^[ \t(){};.]?$/)) break
+        # A Lean4 quoted name may hold quotes and comment openers.
+        if (ext == "lean" && at("«")) {
+          j = index(substr(line, i), "»")
+          if (j > 0) { len = j - 1 + length("»"); out = out substr(line, i, len); i += len; continue }
+        }
         # A character literal, so that a quoted quote opens no string. A prime
-        # after a name character is part of the name.
-        if (c == q && prev !~ /[A-Za-z0-9_\047]/) {
-          if (substr(line, i + 1, 1) != "\\" && substr(line, i + 2, 1) == q) { i += 3; out = out " "; continue }
-          if (substr(line, i + 1, 1) == "\\") {
-            j = index(substr(line, i + 3), q)
-            if (j > 0) { i += j + 3; out = out " "; continue }
-          }
+        # after a name character is part of the name. Coq has no such literal.
+        if (ext != "v" && prev !~ /[A-Za-z0-9_\047]/) {
+          len = char_lit()
+          if (len) { i += len; out = out " "; continue }
         }
         # A string, with the leading # marks of a raw one (Idris2, Lean4).
         h = ""; k = i
         if (ext == "idr" || (ext == "lean" && prev == "r")) while (substr(line, k, 1) == "#") { h = h "#"; k++ }
         if (substr(line, k, 1) == "\"") {
           triple[d] = (ext == "idr" && substr(line, k, 3) == "\"\"\"")
+          raw[d] = (ext == "lean" && prev == "r")
+          interp[d] = (ext == "lean" && prev == "!")
           hashes[d] = h; in_str[d] = 1; out = out "\""
           i = k + (triple[d] ? 3 : 1)
           continue
